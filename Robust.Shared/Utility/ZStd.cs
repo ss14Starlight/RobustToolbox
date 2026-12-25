@@ -299,6 +299,7 @@ public sealed partial class ZStdDecompressStream : Stream // Starlight-edit
             {
                 if (_bufferSize == 0 || _bufferPos == _bufferSize)
                 {
+                    _bufferExposed = true;
                     AcceptInput(await _baseStream.ReadAsync(_buffer, cancellationToken));
 
                     if (_bufferSize == 0)

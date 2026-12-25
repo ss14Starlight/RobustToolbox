@@ -109,6 +109,10 @@ public sealed partial class ZStdDecompressStream
 {
     private ZStdUsageGuard _guard;
 
+    // Base stream can be implemented by content and keep the memory passed to ReadAsync(),
+    // so the buffer must not be reused after that.
+    private bool _bufferExposed;
+
     public override int Read(Span<byte> buffer)
     {
         _guard.Enter(nameof(ZStdDecompressStream));
@@ -151,7 +155,9 @@ public sealed partial class ZStdDecompressStream
     private unsafe void ReleaseResources()
     {
         ZSTD_freeDCtx(_ctx);
-        ArrayPool<byte>.Shared.Return(_buffer);
+
+        if (!_bufferExposed)
+            ArrayPool<byte>.Shared.Return(_buffer);
     }
 }
 
