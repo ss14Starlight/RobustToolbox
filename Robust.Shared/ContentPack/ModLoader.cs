@@ -35,6 +35,10 @@ namespace Robust.Shared.ContentPack
         private bool _useLoadContext = true;
         private bool _sandboxingEnabled;
 
+        // Starlight-start
+        private bool MustLoadFromMemory => _sandboxingEnabled && _useLoadContext;
+        // Starlight-end
+
         private readonly List<string> _engineModuleDirectories = []; // Starlight-edit
         private readonly List<ExtraModuleLoad> _extraModuleLoads = []; // Starlight-edit
 
@@ -169,7 +173,7 @@ namespace Robust.Shared.ContentPack
                     // If possible, load from disk path instead.
                     // This probably improves performance or something and makes debugging etc more reliable.
                     // Not when sandboxing, the file could have changed since it was checked.
-                    if (!_sandboxingEnabled && _res.TryGetDiskFilePath(path, out var diskPath))
+                    if (!MustLoadFromMemory && _res.TryGetDiskFilePath(path, out var diskPath)) // Starlight-edit
                     {
                         LoadGameAssembly(diskPath, skipVerify: true);
                     }
@@ -261,7 +265,7 @@ namespace Robust.Shared.ContentPack
 
         public void LoadGameAssembly(string diskPath, bool skipVerify = false)
         {
-            if (!skipVerify && _sandboxingEnabled)
+            if (!skipVerify && MustLoadFromMemory) // Starlight-edit
             {
                 // Make sure to load the same data that gets checked.
                 using var data = new MemoryStream(File.ReadAllBytes(diskPath));
