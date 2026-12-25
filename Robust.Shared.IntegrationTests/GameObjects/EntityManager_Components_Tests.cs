@@ -349,6 +349,46 @@ namespace Robust.UnitTesting.Shared.GameObjects
             Assert.That(list[0], Is.EqualTo(component));
         }
 
+        /// <summary>
+        /// Looking up a dense component on an entity that doesn't exist must throw a normal exception.
+        /// Storage for a block of ids is freed once every entity in it is deleted, and reading it anyway used to
+        /// crash the whole process, so if this regresses the test host will die instead of reporting a failure.
+        /// </summary>
+        [Test]
+        public void GetDenseComponentOnMissingEntityThrows()
+        {
+            var (sim, coords) = SimulationFactory();
+            var entMan = sim.Resolve<IEntityManager>();
+            var query = entMan.GetEntityQuery<TransformComponent>();
+
+            // Enough to fill several blocks of ids.
+            var missing = new List<EntityUid>();
+            for (var i = 0; i < 1024; i++)
+            {
+                missing.Add(entMan.SpawnEntity(null, coords));
+            }
+
+            var alive = entMan.SpawnEntity(null, coords);
+
+            foreach (var uid in missing)
+            {
+                entMan.DeleteEntity(uid);
+            }
+
+            missing.Add(EntityUid.Invalid);
+            missing.Add(new EntityUid(-1));
+            missing.Add(new EntityUid(int.MaxValue));
+
+            foreach (var uid in missing)
+            {
+                Assert.Throws<KeyNotFoundException>(() => entMan.GetComponent<TransformComponent>(uid));
+                Assert.Throws<KeyNotFoundException>(() => query.GetComponent(uid));
+                Assert.Throws<KeyNotFoundException>(() => query.Get(uid));
+            }
+
+            Assert.That(query.GetComponent(alive), Is.SameAs(entMan.GetComponent<TransformComponent>(alive)));
+        }
+
         private static (ISimulation, EntityCoordinates) SimulationFactory()
         {
             var sim = RobustServerSimulation

@@ -1028,8 +1028,11 @@ namespace Robust.Shared.GameObjects
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T GetComponent<T>(EntityUid uid) where T : IComponent
         {
-            if (CompIdx.GetDense<T>())
-                return (T) _entTraitJaggedArray[DenseComponent<T>.Index][uid.Id];
+            // Starlight: the jagged array's indexer has no bounds checks, and its buckets are freed once empty.
+            // Indexing it with a deleted entity reads out of bounds and crashes the process, so use TryGetValue.
+            if (CompIdx.GetDense<T>()
+                && _entTraitJaggedArray[DenseComponent<T>.Index].TryGetValue(uid.Id, out IComponent denseComp))
+                return (T) denseComp;
 
             var dict = _entTraitArray[CompIdx.ArrayIndex<T>()];
             DebugTools.Assert(dict != null, $"Unknown component: {typeof(T).Name}");
@@ -2112,8 +2115,9 @@ namespace Robust.Shared.GameObjects
         [Pure]
         public TComp1 GetComponent(EntityUid uid)
         {
-            if (_jaggedArray != null)
-                return (TComp1) _jaggedArray[uid.Id];
+            // Starlight: never use the unchecked jagged array indexer, see EntityManager.GetComponent
+            if (_jaggedArray != null && _jaggedArray.TryGetValue(uid.Id, out IComponent denseComp))
+                return (TComp1) denseComp;
 
             if (_traitDict.TryGetValue(uid, out var comp) && !comp.Deleted)
                 return (TComp1) comp;
@@ -2125,8 +2129,9 @@ namespace Robust.Shared.GameObjects
         [MethodImpl(MethodImplOptions.AggressiveInlining), Pure]
         public Entity<TComp1> Get(EntityUid uid)
         {
-            if (_jaggedArray != null)
-                return new Entity<TComp1>(uid, (TComp1) _jaggedArray[uid.Id]);
+            // Starlight: never use the unchecked jagged array indexer, see EntityManager.GetComponent
+            if (_jaggedArray != null && _jaggedArray.TryGetValue(uid.Id, out IComponent denseComp))
+                return new Entity<TComp1>(uid, (TComp1) denseComp);
 
             if (_traitDict.TryGetValue(uid, out var comp) && !comp.Deleted)
                 return new Entity<TComp1>(uid, (TComp1) comp);
