@@ -10,7 +10,7 @@ public sealed partial class PhysicsComponent
     internal bool ClippingRecoveryActive;
     internal Vector2 ClippingRecoveryDirection;
 
-    // Starlight: per-step transform cache and the head of this body's island-contact list.
+    // per-step transform cache and the head of this body's island-contact list.
     internal uint TransformStamp;
     internal Transform TransformCache;
     internal Contact? IslandContactHead;

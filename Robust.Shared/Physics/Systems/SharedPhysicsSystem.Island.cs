@@ -1033,8 +1033,10 @@ public abstract partial class SharedPhysicsSystem
             {
                 for (var i = 0; i < bodyCount; i++)
                 {
-                    var bodyEnt = island.Bodies[i]; // Starlight-edit: Keep the transform so the sleep check can measure this step's movement.
-                    var body = bodyEnt.Comp1; // Starlight
+                    // Starlight-start
+                    var bodyEnt = island.Bodies[i]; // Keep the transform so the sleep check can measure this step's movement.
+                    var body = bodyEnt.Comp1;
+                    // Starlight-end
 
                     if (body.BodyType == BodyType.Static) continue;
 
@@ -1063,8 +1065,10 @@ public abstract partial class SharedPhysicsSystem
 
                 for (var i = 0; i < bodyCount; i++)
                 {
-                    var bodyEnt = island.Bodies[i]; // Starlight-edit: Keep the transform so the sleep check can measure this step's movement.
-                    var body = bodyEnt.Comp1; // Starlight
+                    // Starlight-start
+                    var bodyEnt = island.Bodies[i]; // Keep the transform so the sleep check can measure this step's movement.
+                    var body = bodyEnt.Comp1;
+                    // Starlight-end
 
                     if (body.BodyType == BodyType.Static) continue;
 
@@ -1112,11 +1116,13 @@ public abstract partial class SharedPhysicsSystem
             // TODO: Root cause out why this TryComp is necessary.
             // See https://github.com/space-wizards/RobustToolbox/pull/6135
             if (!TryComp(xform.ParentUid, out TransformComponent? transform))
+            // Starlight-start
             {
-                solvedPositions[offset + i] = Vector2.Zero; // Starlight-edit: Clear an unread position delta so a skipped body is not treated as still moving.
-                solvedAngles[offset + i] = 0f; // Starlight-edit: Clear an unread angle delta so a skipped body is not treated as still moving.
+                solvedPositions[offset + i] = Vector2.Zero; // Clear an unread position delta so a skipped body is not treated as still moving.
+                solvedAngles[offset + i] = 0f; // Clear an unread angle delta so a skipped body is not treated as still moving.
                 continue;
             }
+            // Starlight-end
 
             var (_, parentRot, parentInvMatrix) = _transform.GetWorldPositionRotationInvMatrix(transform);
             var worldRot = (float) (parentRot + xform._localRotation);

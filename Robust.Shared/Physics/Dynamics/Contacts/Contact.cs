@@ -68,7 +68,7 @@ namespace Robust.Shared.Physics.Dynamics.Contacts
         /// </summary>
         public readonly LinkedListNode<Contact> BodyBNode;
 
-        // Starlight: collide-queue and island-graph links. Sleeping pairs leave the queue
+        // Starlight-start: collide-queue and island-graph links. Sleeping pairs leave the queue
         // after generation; these stay null while the contact is pooled.
         internal bool Generated;
         internal bool QueuedForCollide;
@@ -79,6 +79,7 @@ namespace Robust.Shared.Physics.Dynamics.Contacts
         internal Contact? IslandNextA;
         internal Contact? IslandPrevB;
         internal Contact? IslandNextB;
+        // Starlight-end
 
         public EntityUid EntityA;
         public EntityUid EntityB;

@@ -37,7 +37,7 @@ using Microsoft.Extensions.ObjectPool;
 using Robust.Shared.GameObjects;
 using Robust.Shared.Map;
 using Robust.Shared.Maths;
-using Robust.Shared.Physics;
+using Robust.Shared.Physics; // Starlight
 using Robust.Shared.Physics.Collision;
 using Robust.Shared.Physics.Collision.Shapes;
 using Robust.Shared.Physics.Components;
@@ -168,9 +168,11 @@ public abstract partial class SharedPhysicsSystem
         contact.ChildIndexB = indexB;
 
         contact.Manifold.PointCount = 0;
-        contact.Generated = false; // Starlight
-        DebugTools.Assert(!contact.QueuedForCollide); // Starlight
-        DebugTools.Assert(!contact.InIslandGraph); // Starlight
+        // Starlight-start
+        contact.Generated = false;
+        DebugTools.Assert(!contact.QueuedForCollide);
+        DebugTools.Assert(!contact.InIslandGraph);
+        // Starlight-end
 
         //FPE: We only set the friction and restitution if we are not destroying the contact
         if (fixtureA != null && fixtureB != null)
@@ -358,8 +360,10 @@ public abstract partial class SharedPhysicsSystem
         var aUid = contact.EntityA;
         var bUid = contact.EntityB;
         contact.Flags |= ContactFlags.Deleting;
-        DequeueCollide(contact); // Starlight
-        UnlinkIslandContact(contact); // Starlight
+        // Starlight-start
+        DequeueCollide(contact);
+        UnlinkIslandContact(contact);
+        // Starlight-end
 
         if (contact.IsTouching)
         {
@@ -691,8 +695,10 @@ public abstract partial class SharedPhysicsSystem
             WorldPoints = worldPoints,
             Contacts = contacts,
             Wake = wake,
-            TransformsA = transformsA, // Starlight
-            TransformsB = transformsB, // Starlight
+            // Starlight-start
+            TransformsA = transformsA,
+            TransformsB = transformsB,
+            // Starlight-end
         }, count);
 
         // Can't do this during UpdateContacts due to IoC threading issues.
@@ -724,8 +730,10 @@ public abstract partial class SharedPhysicsSystem
         public ContactStatus[] Status;
         public FixedArray4<Vector2>[] WorldPoints;
         public bool[] Wake;
-        public Transform[] TransformsA; // Starlight
-        public Transform[] TransformsB; // Starlight
+        // Starlight-start
+        public Transform[] TransformsA;
+        public Transform[] TransformsB;
+        // Starlight-end
 
         public void Execute(int index)
         {
@@ -748,8 +756,10 @@ public abstract partial class SharedPhysicsSystem
             return;
         }
 
-        var bodyATransform = transformsA[index]; // Starlight
-        var bodyBTransform = transformsB[index]; // Starlight
+        // Starlight-start
+        var bodyATransform = transformsA[index];
+        var bodyBTransform = transformsB[index];
+        // Starlight-end
 
         var contactStatus = contact.Update(bodyATransform, bodyBTransform, out wake[index]);
         status[index] = contactStatus;
