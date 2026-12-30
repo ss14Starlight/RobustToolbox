@@ -131,7 +131,7 @@ public partial class SerializationManager
                 var local = generator.DeclareLocal(parameterType);
                 generator.Emit(OpCodes.Ldloca_S, local);
                 generator.Emit(OpCodes.Initobj, parameterType);
-                generator.Emit(OpCodes.Ldloc_0, local);
+                generator.Emit(OpCodes.Ldloc, local); // Starlight-edit
             }
             else
             {
@@ -153,6 +153,9 @@ public partial class SerializationManager
         }
 
         var type = actualType ?? typeof(T);
+
+        if (type.IsAssignableTo(typeof(Delegate)))
+            throw new ArgumentException($"Cannot instantiate delegate type {type}.");
 
         return (ISerializationManager.InstantiationDelegate<T>)_instantiators.GetOrAdd(type, static (type, isRecord) =>
         {

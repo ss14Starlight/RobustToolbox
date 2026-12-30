@@ -170,6 +170,12 @@ namespace Robust.Client
             // This prevents Content.Client being loaded twice and things like csi blowing up because of it.
             _modLoader.SetUseLoadContext(!ContentStart);
             var disableSandbox = Environment.GetEnvironmentVariable("ROBUST_DISABLE_SANDBOX") == "1";
+
+#if FULL_RELEASE
+            if (disableSandbox)
+                throw new InvalidOperationException("Full release builds do not support disabling the sandbox via an environment flag");
+#endif
+
             _modLoader.SetEnableSandboxing(!disableSandbox && Options.Sandboxing);
             if (!LoadModules())
                 return false;
@@ -429,7 +435,11 @@ namespace Robust.Client
 
             _prof.Initialize();
 
-            _resManager.Initialize(Options.LoadConfigAndUserData ? userDataDir : null, hideUserDataDir: true);
+            _resManager.Initialize(
+                Options.LoadConfigAndUserData ? userDataDir : null,
+                hideUserDataDir: true,
+                new ResPath(Options.ConfigFileName).ToRootedPath(),
+                MidiManager.CustomSoundfontDirectory);
 
             var mountOptions = _commandLineArgs != null
                 ? MountOptions.Merge(_commandLineArgs.MountOptions, Options.MountOptions)

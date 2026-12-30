@@ -162,6 +162,14 @@ namespace Robust.Shared.GameObjects
                 if(_noLocalRotation)
                     return;
 
+                // Starlight-start
+                if (!value.IsFinite())
+                {
+                    _entMan.System<SharedTransformSystem>().LogRejectedRotation(Owner, value);
+                    return;
+                }
+                // Starlight-end
+
                 value = SharedTransformSystem.NormalizeRotation(value);
 
                 if (_localRotation.EqualsApprox(value))
@@ -347,6 +355,14 @@ namespace Robust.Shared.GameObjects
             {
                 if(Anchored)
                     return;
+
+                // Starlight-start
+                if (!value.IsFinite())
+                {
+                    _entMan.System<SharedTransformSystem>().LogRejectedPosition(Owner, value);
+                    return;
+                }
+                // Starlight-end
 
                 if (_localPosition.EqualsApprox(value))
                     return;
