@@ -11,7 +11,7 @@ using Robust.Shared.Utility;
 
 namespace Robust.Shared.Network.Messages
 {
-    public sealed class MsgState : NetMessage
+    public sealed partial class MsgState : NetMessage // Starlight-edit
     {
         // Lidgren does not currently support unreliable messages above MTU.
         // Ideally we would peg this to the actual configured MTU instead of the default constant, but oh well...
@@ -71,26 +71,7 @@ namespace Robust.Shared.Network.Messages
             MsgSize = buffer.LengthBytes;
             var uncompressedLength = buffer.ReadVariableInt32();
             var compressedLength = buffer.ReadVariableInt32();
-            MemoryStream finalStream;
-
-            // State is compressed.
-            if (compressedLength > 0)
-            {
-                var stream = RobustMemoryManager.GetMemoryStream(compressedLength);
-                buffer.ReadAlignedMemory(stream, compressedLength);
-
-                using var decompressStream = new ZStdDecompressStream(stream);
-                finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
-                finalStream.SetLength(uncompressedLength);
-                decompressStream.CopyTo(finalStream, uncompressedLength);
-                finalStream.Position = 0;
-            }
-            // State is uncompressed.
-            else
-            {
-                finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
-                buffer.ReadAlignedMemory(finalStream, uncompressedLength);
-            }
+            var finalStream = ReadStateStream(buffer, uncompressedLength, compressedLength); // Starlight-edit
 
             try
             {

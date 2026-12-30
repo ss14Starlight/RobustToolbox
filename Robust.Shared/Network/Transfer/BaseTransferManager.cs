@@ -52,6 +52,11 @@ internal abstract partial class BaseTransferManager
             slot.Callback = rxCallback;
     }
 
+    #region Starlight
+    internal bool CanReceive(string key)
+        => RegisteredKeys.TryGetValue(key, out var registered) && registered.Callback != null;
+    #endregion
+
     internal void TransferReceived(string key, INetChannel channel, Stream stream)
     {
         if (!RegisteredKeys.TryGetValue(key, out var registered))
