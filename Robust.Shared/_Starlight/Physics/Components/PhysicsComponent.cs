@@ -1,4 +1,5 @@
 using System.Numerics;
+using Transform = Robust.Shared.Physics.Transform;
 using Robust.Shared.GameObjects;
 
 namespace Robust.Shared.Physics.Components;
@@ -6,6 +7,10 @@ namespace Robust.Shared.Physics.Components;
 public sealed partial class PhysicsComponent
 {
     internal bool ClippingRecoveryActive;
+
+    // per-step transform cache.
+    internal uint TransformStamp;
+    internal Transform TransformCache;
 
     /// <summary>
     /// Positive: how long the body has been stuck. Negative: cooldown left after a search that found no free position.

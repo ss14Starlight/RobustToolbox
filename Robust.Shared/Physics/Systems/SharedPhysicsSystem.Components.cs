@@ -534,6 +534,16 @@ public partial class SharedPhysicsSystem
             AddAwakeBody((uid, body, Transform(uid)));
         else
             RemoveSleepBody((uid, body, Transform(uid)));
+
+        // Starlight-start
+        // A wake has to pull existing contacts back into collide. Sleep drops pairs whose other body is idle.
+        RefreshQueuedContacts(body);
+
+        if (body.Awake)
+            ForgetSleepingClippingRecovery(uid);
+        else
+            RememberSleepingClippingRecovery(uid, body);
+        // Starlight-end
     }
 
     public void TrySetBodyType(EntityUid uid, BodyType value, FixturesComponent? manager = null, PhysicsComponent? body = null, TransformComponent? xform = null)
@@ -659,6 +669,7 @@ public partial class SharedPhysicsSystem
         if (dirty)
             DirtyField(uid, body, nameof(PhysicsComponent.CanCollide));
 
+        RefreshQueuedContacts(body); // Starlight-edit: SetAwake(false) does not run when the body was already asleep, so this refresh is still required.
         return value;
     }
 

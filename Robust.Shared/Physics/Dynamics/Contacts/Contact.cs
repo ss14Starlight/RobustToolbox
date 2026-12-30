@@ -68,6 +68,14 @@ namespace Robust.Shared.Physics.Dynamics.Contacts
         /// </summary>
         public readonly LinkedListNode<Contact> BodyBNode;
 
+        // Starlight-start: collide-queue links. Sleeping pairs leave the queue after generation;
+        // these stay null while the contact is pooled.
+        internal bool Generated;
+        internal bool QueuedForCollide;
+        internal Contact? CollidePrev;
+        internal Contact? CollideNext;
+        // Starlight-end
+
         public EntityUid EntityA;
         public EntityUid EntityB;
 

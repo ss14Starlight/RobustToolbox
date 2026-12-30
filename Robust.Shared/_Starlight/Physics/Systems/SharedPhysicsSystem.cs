@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Threading;
 using Robust.Shared.GameObjects;
@@ -45,6 +46,12 @@ public abstract partial class SharedPhysicsSystem
     /// Total searches that found no free position. Islands are solved in parallel, so it is updated atomically.
     /// </summary>
     internal int ClippingRecoveryFailedSearches;
+
+    /// <summary>
+    /// Sleeping bodies whose clipping-recovery retry cooldown still has to tick. Recovery only runs
+    /// on awake islands, so these bodies are woken when the cooldown expires.
+    /// </summary>
+    private readonly List<EntityUid> _sleepingClippingRecovery = new();
 
     private bool RecoverClippedBodies(
         in SolverData data,
@@ -154,8 +161,8 @@ public abstract partial class SharedPhysicsSystem
                     angles[i],
                     out var target))
             {
-                // A clipped body can't sleep (its island never counts as position solved), so without a
-                // cooldown a body buried in rock would run the full search every tick.
+                // A buried body can sleep after this failed search, so the cooldown is what keeps the
+                // next retry from running every tick once the body wakes.
                 body.ClippingRecoveryTime = -MathF.Max(stuckDelay, ClippingRecoveryRetryDelay);
                 Interlocked.Increment(ref ClippingRecoveryFailedSearches);
                 LogManager.GetSawmill("clipping_recovery").Debug(
@@ -625,6 +632,168 @@ public abstract partial class SharedPhysicsSystem
         }
 
         return minSeparation;
+    }
+
+    /// <summary>
+    /// Sleep exemption for a resting island whose only unsolved contacts are static walls.
+    /// On Starlight, a deeply clipped body stays awake until recovery has moved it or started a
+    /// retry cooldown. Original upstream has no clipping recovery, so those fields stay clear and
+    /// the same island can sleep as soon as it is resting.
+    /// </summary>
+    private bool CanSleepStuckIsland(in IslandData island)
+    {
+        if (!CanSleepWithUnsolvedStaticContacts(in island))
+            return false;
+
+        foreach (var bodyEnt in island.Bodies)
+        {
+            if (ClippingRecoveryBlocksSleep(bodyEnt.Comp1))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// True while clipping recovery still has a pending attempt. Negative time is a failed-search
+    /// cooldown, which is allowed to sleep.
+    /// </summary>
+    private static bool ClippingRecoveryBlocksSleep(PhysicsComponent body)
+    {
+        if (body.BodyType == BodyType.Static)
+            return false;
+
+        return body.ClippingRecoveryTime > 0f ||
+               (body.ClippingRecoveryActive && body.ClippingRecoveryTime >= 0f);
+    }
+
+    private void RememberSleepingClippingRecovery(EntityUid uid, PhysicsComponent body)
+    {
+        if (!body.ClippingRecoveryPenetrating || body.ClippingRecoveryTime >= 0f)
+            return;
+
+        if (!_sleepingClippingRecovery.Contains(uid))
+            _sleepingClippingRecovery.Add(uid);
+    }
+
+    private void ForgetSleepingClippingRecovery(EntityUid uid)
+    {
+        _sleepingClippingRecovery.Remove(uid);
+    }
+
+    private void WakeClippingRecoveryRetries(float frameTime)
+    {
+        for (var i = _sleepingClippingRecovery.Count - 1; i >= 0; i--)
+        {
+            var uid = _sleepingClippingRecovery[i];
+            if (!PhysicsQuery.TryGetComponent(uid, out var body) ||
+                body.Awake ||
+                !body.CanCollide ||
+                !body.ClippingRecoveryPenetrating)
+            {
+                _sleepingClippingRecovery.RemoveAt(i);
+                continue;
+            }
+
+            if (body.ClippingRecoveryTime < 0f)
+            {
+                body.ClippingRecoveryTime = MathF.Min(0f, body.ClippingRecoveryTime + frameTime);
+                if (body.ClippingRecoveryTime < 0f)
+                    continue;
+            }
+
+            _sleepingClippingRecovery.RemoveAt(i);
+            WakeBody(uid, body: body);
+        }
+    }
+
+    /// <summary>
+    /// Allows a fully resting dynamic body to sleep when its only constraints are unsolved hard
+    /// contacts against static geometry. Dynamic, kinematic, and joint-connected contacts retain
+    /// the normal <see cref="IslandData.PositionSolved"/> requirement.
+    /// </summary>
+    private static bool CanSleepWithUnsolvedStaticContacts(in IslandData island)
+    {
+        if (island.Joints.Count != 0 || island.Contacts.Count == 0)
+            return false;
+
+        foreach (var contact in island.Contacts)
+        {
+            if (!contact.Enabled ||
+                !contact.IsTouching ||
+                contact.FixtureA?.Hard != true ||
+                contact.FixtureB?.Hard != true ||
+                contact.BodyA is not { } bodyA ||
+                contact.BodyB is not { } bodyB)
+            {
+                return false;
+            }
+
+            var bodyAStatic = bodyA.BodyType == BodyType.Static;
+            var bodyBStatic = bodyB.BodyType == BodyType.Static;
+
+            // Require exactly one static and one ordinary dynamic body.
+            if (bodyAStatic == bodyBStatic)
+                return false;
+
+            var dynamicBody = bodyAStatic ? bodyB : bodyA;
+            if (dynamicBody.BodyType != BodyType.Dynamic)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Original sleep-timer rest check. Clipping recovery for dynamic bodies waits on
+    /// <see cref="PhysicsComponent.SleepTime"/>, so that timer still follows velocity.
+    /// </summary>
+    private static bool VelocityResting(PhysicsComponent body, in SolverData data)
+    {
+        return body.SleepingAllowed &&
+               body.AngularVelocity * body.AngularVelocity <= data.AngTolSqr &&
+               Vector2.Dot(body.LinearVelocity, body.LinearVelocity) <= data.LinTolSqr;
+    }
+
+    /// <summary>
+    /// True when this step's velocity and position correction are both under the sleep tolerances.
+    /// Position correction never writes <see cref="PhysicsComponent.LinearVelocity"/>, so a body
+    /// being pushed out of a wall would otherwise go to sleep while it is still moving.
+    /// </summary>
+    private static bool RestingThisStep(
+        PhysicsComponent body,
+        TransformComponent xform,
+        Vector2 positionDelta,
+        float angleDelta,
+        in SolverData data)
+    {
+        if (!body.SleepingAllowed)
+            return false;
+
+        if (body.AngularVelocity * body.AngularVelocity > data.AngTolSqr ||
+            Vector2.Dot(body.LinearVelocity, body.LinearVelocity) > data.LinTolSqr)
+            return false;
+
+        if (float.IsNaN(positionDelta.X) || float.IsNaN(positionDelta.Y) || float.IsNaN(angleDelta))
+            return false;
+
+        // FinalisePositions stores the transform-origin delta, but the solver integrates the
+        // center of mass. Remove origin motion caused only by rotation around an offset center.
+        var oldRotation = new Quaternion2D(xform._localRotation);
+        var newRotation = new Quaternion2D(xform._localRotation + angleDelta);
+        var centerDelta = positionDelta
+                          + Physics.Transform.Mul(newRotation, body.LocalCenter)
+                          - Physics.Transform.Mul(oldRotation, body.LocalCenter);
+
+        var lin = centerDelta * data.InvDt;
+        if (Vector2.Dot(lin, lin) > data.LinTolSqr)
+            return false;
+
+        var ang = angleDelta * data.InvDt;
+        if (ang * ang > data.AngTolSqr)
+            return false;
+
+        return true;
     }
 
     private readonly struct AnyFixtureOverlapCallback : IFixtureQueryCallback<bool>

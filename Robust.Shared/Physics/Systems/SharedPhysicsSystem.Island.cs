@@ -306,10 +306,13 @@ public abstract partial class SharedPhysicsSystem
 
     private void Solve(float frameTime, float dtRatio, float invDt, bool prediction)
     {
-        // Starlight - start
+        // Starlight-start
         if (!prediction)
+        {
+            WakeClippingRecoveryRetries(frameTime);
             _clippingRecoverySolveIndex++;
-        // Starlight - end
+        }
+        // Starlight-end
 
         _islands.Clear();
         var phaseStart = PhaseTimestamp();
@@ -978,13 +981,16 @@ public abstract partial class SharedPhysicsSystem
             {
                 for (var i = 0; i < bodyCount; i++)
                 {
-                    var body = island.Bodies[i].Comp1;
+                    // Starlight-start
+                    var bodyEnt = island.Bodies[i]; // Keep the transform so the sleep check can measure this step's movement.
+                    var body = bodyEnt.Comp1;
+                    // Starlight-end
 
                     if (body.BodyType == BodyType.Static) continue;
 
-                    if (!body.SleepingAllowed ||
-                        body.AngularVelocity * body.AngularVelocity > data.AngTolSqr ||
-                        Vector2.Dot(body.LinearVelocity, body.LinearVelocity) > data.LinTolSqr)
+                    // Starlight-start: SleepTime still follows velocity so clipping recovery can start.
+                    // RestingThisStep only blocks the actual sleep while the solver is still moving the body.
+                    if (!VelocityResting(body, data))
                     {
                         SetSleepTime(body, 0f);
                     }
@@ -993,10 +999,13 @@ public abstract partial class SharedPhysicsSystem
                         SetSleepTime(body, body.SleepTime + data.FrameTime);
                     }
 
-                    if (body.SleepTime >= data.TimeToSleep && island.PositionSolved)
+                    if (body.SleepTime >= data.TimeToSleep &&
+                        island.PositionSolved &&
+                        RestingThisStep(body, bodyEnt.Comp2, solvedPositions[offset + i], solvedAngles[offset + i], data))
                     {
                         sleepStatus[offset + i] = true;
                     }
+                    // Starlight-end
                 }
             }
         }
@@ -1006,16 +1015,20 @@ public abstract partial class SharedPhysicsSystem
             if (!prediction && data.SleepAllowed)
             {
                 var minSleepTime = float.MaxValue;
+                var allResting = true; // Starlight-edit: Sleep waits until every body in the island is resting this step.
 
                 for (var i = 0; i < bodyCount; i++)
                 {
-                    var body = island.Bodies[i].Comp1;
+                    // Starlight-start
+                    var bodyEnt = island.Bodies[i]; // Keep the transform so the sleep check can measure this step's movement.
+                    var body = bodyEnt.Comp1;
+                    // Starlight-end
 
                     if (body.BodyType == BodyType.Static) continue;
 
-                    if (!body.SleepingAllowed ||
-                        body.AngularVelocity * body.AngularVelocity > data.AngTolSqr ||
-                        Vector2.Dot(body.LinearVelocity, body.LinearVelocity) > data.LinTolSqr)
+                    // Starlight-start: SleepTime still follows velocity so clipping recovery can start.
+                    // RestingThisStep only blocks the actual sleep while the solver is still moving the body.
+                    if (!VelocityResting(body, data))
                     {
                         SetSleepTime(body, 0f);
                         minSleepTime = 0.0f;
@@ -1025,15 +1038,23 @@ public abstract partial class SharedPhysicsSystem
                         SetSleepTime(body, body.SleepTime + data.FrameTime);
                         minSleepTime = MathF.Min(minSleepTime, body.SleepTime);
                     }
+
+                    if (!RestingThisStep(body, bodyEnt.Comp2, solvedPositions[offset + i], solvedAngles[offset + i], data))
+                        allResting = false;
+                    // Starlight-end
                 }
 
-                if (minSleepTime >= data.TimeToSleep && island.PositionSolved)
+                // Starlight-start: A stopped body stuck in a wall can sleep after clipping recovery has tried or cooled down.
+                if (minSleepTime >= data.TimeToSleep &&
+                    allResting &&
+                    (island.PositionSolved || CanSleepStuckIsland(in island)))
                 {
                     for (var i = 0; i < island.Bodies.Count; i++)
                     {
                         sleepStatus[offset + i] = true;
                     }
                 }
+                // Starlight-end
             }
         }
 
@@ -1058,7 +1079,13 @@ public abstract partial class SharedPhysicsSystem
             // TODO: Root cause out why this TryComp is necessary.
             // See https://github.com/space-wizards/RobustToolbox/pull/6135
             if (!TryComp(xform.ParentUid, out TransformComponent? transform))
+            // Starlight-start
+            {
+                solvedPositions[offset + i] = Vector2.Zero; // Clear an unread position delta so a skipped body is not treated as still moving.
+                solvedAngles[offset + i] = 0f; // Clear an unread angle delta so a skipped body is not treated as still moving.
                 continue;
+            }
+            // Starlight-end
 
             var (_, parentRot, parentInvMatrix) = _transform.GetWorldPositionRotationInvMatrix(transform);
             var worldRot = (float) (parentRot + xform._localRotation);
