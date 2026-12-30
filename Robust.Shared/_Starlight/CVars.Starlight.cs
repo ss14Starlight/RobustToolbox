@@ -45,10 +45,40 @@ public abstract partial class CVars
         CVarDef.Create("con.registration_burst", 3, CVar.SERVERONLY);
 
     /// <summary>
+    /// If true, replay checkpoints are stored compressed (keyframes + deltas) in a temporary file and only loaded
+    /// on demand, instead of keeping every checkpoint as a full game state in RAM.
+    /// </summary>
+    public static readonly CVarDef<bool> ReplayCheckpointDiskCache =
+        CVarDef.Create("replay.checkpoint_disk_cache", true, CVar.CLIENTONLY);
+
+    /// <summary>
+    /// How many checkpoints may be resident in memory at once when <see cref="ReplayCheckpointDiskCache"/> is on.
+    /// Each one is a full copy of the world's entity states. The store additionally keeps a decoding cursor at the most
+    /// recently loaded checkpoint, so jumping back to it again is cheap even with 1.
+    /// </summary>
+    public static readonly CVarDef<int> ReplayCheckpointsResident =
+        CVarDef.Create("replay.checkpoints_resident", 1, CVar.CLIENTONLY);
+
+    /// <summary>
+    /// Minimum time (in milliseconds) the replay loading job may run per frame before yielding to render the loading
+    /// screen. Content may request a shorter slice (e.g. one 60 FPS frame), which leaves the loader idle for most of
+    /// the time while vsync/rendering runs.
+    /// </summary>
+    public static readonly CVarDef<int> ReplayLoadTimeSlice =
+        CVarDef.Create("replay.load_time_slice_ms", 100, CVar.CLIENTONLY | CVar.ARCHIVE);
+
+    /// <summary>
     /// Maximum decompressed size (in megabytes) of one replay data block.
     /// </summary>
     public static readonly CVarDef<int> ReplayMaxBlockSize =
         CVarDef.Create("replay.max_block_size_mb", 512, CVar.CLIENTONLY | CVar.ARCHIVE);
+
+    /// <summary>
+    /// Maximum total size (in megabytes) of replay data blocks that are being decoded in parallel or waiting to be
+    /// consumed while a replay loads.
+    /// </summary>
+    public static readonly CVarDef<int> ReplayLoadMemoryBudget =
+        CVarDef.Create("replay.load_memory_budget_mb", 1024, CVar.CLIENTONLY | CVar.ARCHIVE);
 
     /// <summary>
     /// Maximum bytes used by incomplete Lidgren fragment groups across all connections.
