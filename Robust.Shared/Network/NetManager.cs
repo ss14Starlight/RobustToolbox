@@ -267,6 +267,7 @@ namespace Robust.Shared.Network
             SynchronizeNetTime();
 
             IsServer = isServer;
+            InitializeIncomingLimits(); // Starlight-edit
 
             _config.OnValueChanged(CVars.NetLidgrenLogWarning, LidgrenLogWarningChanged);
             _config.OnValueChanged(CVars.NetLidgrenLogError, LidgrenLogErrorChanged);
@@ -935,6 +936,10 @@ namespace Robust.Shared.Network
 
             var newStatus = (NetConnectionStatus) msg.ReadByte();
             var reason = msg.ReadString();
+            // Starlight-start
+            if (IsServer)
+                reason = LogSanitizer.Clean(reason, MaxClientDisconnectReason);
+            // Starlight-end
             _logger.Debug("{ConnectionEndpoint}: Status changed to {ConnectionStatus}, reason: {ConnectionStatusReason}",
                 sender.RemoteEndPoint, newStatus, reason);
 
@@ -957,6 +962,7 @@ namespace Robust.Shared.Network
                     break;
 
                 case NetConnectionStatus.Disconnected:
+                    AbortPendingJoin(sender, reason); // Starlight-edit
                     if (_awaitingData.TryGetValue(sender, out var awaitInfo))
                     {
                         awaitInfo.Item1.Dispose();
@@ -1128,8 +1134,19 @@ namespace Robust.Shared.Network
             }
 
             // Attempt to decrypt the message, only logging if we fail to decrypt and we actually have encryption.
-            if ((!channel.Encryption?.TryDecrypt(msg)) ?? false)
+            // Starlight-start
+            if (channel.Encryption != null && !channel.Encryption.TryDecrypt(msg, out var replayRejected))
             {
+                if (replayRejected)
+                {
+                    if (_logPacketIssues)
+                        _logger.Debug($"{msg.SenderConnection.RemoteEndPoint}: Dropped a replayed or reflected encrypted packet.");
+
+                    CheckIncomingLimits(channel, typeof(NetMessage), msg.LengthBytes);
+                    return true;
+                }
+                // Starlight-end
+
                 if (_logPacketIssues)
                     _logger.Debug($"{msg.SenderConnection.RemoteEndPoint}: Got a packet that fails to decrypt.");
 
@@ -1164,6 +1181,11 @@ namespace Robust.Shared.Network
 
             var type = entry.Type;
 
+            // Starlight-start
+            if (!CheckIncomingLimits(channel, type, msg.LengthBytes))
+                return true;
+            // Starlight-end
+
             var instance = (NetMessage) Activator.CreateInstance(type)!;
             instance.MsgChannel = channel;
 
@@ -1188,6 +1210,17 @@ namespace Robust.Shared.Network
                 channel.Disconnect("Failed to deserialize packet.", false);
                 return true;
             }
+
+            // Starlight-start
+            if (IsServer && msg.Position > msg.LengthBytes * 8L)
+            {
+                if (_logPacketIssues)
+                    _logger.Warning($"{msg.SenderConnection.RemoteEndPoint}: Truncated {type.Name} packet.");
+
+                channel.Disconnect("Failed to deserialize packet.", false);
+                return true;
+            }
+            // Starlight-end
 
             if (_loggerPacket.IsLogLevelEnabled(LogLevel.Verbose))
                 _loggerPacket.Verbose($"RECV: {instance.GetType().Name} {msg.LengthBytes}");

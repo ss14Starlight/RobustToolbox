@@ -110,6 +110,14 @@ internal sealed class ServerTransferImplWebSocket : TransferImplWebSocket
         // Clear key so this can't be reconnected to.
         Key = null;
 
+        // Starlight-start
+        if (IsDisposed)
+        {
+            WebSocket.Dispose();
+            return;
+        }
+        // Starlight-end
+
         _connectTcs.TrySetResult();
 
         ReadThread();

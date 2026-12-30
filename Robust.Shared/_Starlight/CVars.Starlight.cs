@@ -152,6 +152,19 @@ public abstract partial class CVars
         CVarDef.Create("replay.load_time_slice_ms", 100, CVar.CLIENTONLY | CVar.ARCHIVE);
 
     /// <summary>
+    /// Maximum decompressed size (in megabytes) of one replay data block.
+    /// </summary>
+    public static readonly CVarDef<int> ReplayMaxBlockSize =
+        CVarDef.Create("replay.max_block_size_mb", 512, CVar.CLIENTONLY | CVar.ARCHIVE);
+
+    /// <summary>
+    /// Maximum total size (in megabytes) of replay data blocks that are being decoded in parallel or waiting to be
+    /// consumed while a replay loads.
+    /// </summary>
+    public static readonly CVarDef<int> ReplayLoadMemoryBudget =
+        CVarDef.Create("replay.load_memory_budget_mb", 1024, CVar.CLIENTONLY | CVar.ARCHIVE);
+
+    /// <summary>
     /// Fixes vertex colors passed through <c>DrawPrimitives</c> (circles, polygons, gradients) being converted from
     /// sRGB to linear twice, which made them come out much darker than the requested color.
     /// </summary>
@@ -188,6 +201,32 @@ public abstract partial class CVars
     /// </summary>
     public static readonly CVarDef<float> NetHandshakeSetupTimeout =
         CVarDef.Create("net.handshake_setup_timeout", 120f, CVar.SERVERONLY);
+
+    public static readonly CVarDef<float> NetHandshakeHasJoinedTimeout =
+        CVarDef.Create("net.handshake_has_joined_timeout", 20f, CVar.SERVERONLY);
+
+    public static readonly CVarDef<float> NetHandshakeJoinTimeout =
+        CVarDef.Create("net.handshake_join_timeout", 30f, CVar.CLIENTONLY);
+
+    /// <summary>
+    /// Largest message in bytes a client may send to the server, larger ones get it disconnected. 0 disables the limit.
+    /// Does not apply to uploads.
+    /// </summary>
+    public static readonly CVarDef<int> NetMaxClientMessageSize =
+        CVarDef.Create("net.max_client_message_size", 128 * 1024, CVar.SERVERONLY);
+
+    /// <summary>
+    /// Message bytes a client may send to the server per second on average, going over it gets it disconnected.
+    /// 0 disables the limit. Does not apply to uploads.
+    /// </summary>
+    public static readonly CVarDef<int> NetClientMessageRate =
+        CVarDef.Create("net.client_message_rate", 128 * 1024, CVar.SERVERONLY);
+
+    /// <summary>
+    /// Message bytes a client may send in a burst before <see cref="NetClientMessageRate"/> applies.
+    /// </summary>
+    public static readonly CVarDef<int> NetClientMessageBurst =
+        CVarDef.Create("net.client_message_burst", 512 * 1024, CVar.SERVERONLY);
 
     /// <summary>
     /// Max amount of ACZ downloads (<c>POST /download</c>) streamed at the same time by the HTTP status server.
@@ -226,6 +265,13 @@ public abstract partial class CVars
     /// </summary>
     public static readonly CVarDef<int> StatusWriteStallTimeout =
         CVarDef.Create("status.write_stall_timeout", 30, CVar.SERVERONLY);
+
+    /// <summary>
+    /// Seconds to wait for the response to a remote ViewVariables path request (vvread, vvwrite, vvinvoke and
+    /// path completion) before it fails. 0 disables the timeout.
+    /// </summary>
+    public static readonly CVarDef<float> ViewVariablesPathRequestTimeout =
+        CVarDef.Create("vv.path_request_timeout", 30f);
 }
 
 /// <summary>
