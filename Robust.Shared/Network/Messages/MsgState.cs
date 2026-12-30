@@ -11,7 +11,7 @@ using Robust.Shared.Utility;
 
 namespace Robust.Shared.Network.Messages
 {
-    public sealed class MsgState : NetMessage
+    public sealed partial class MsgState : NetMessage // Starlight-edit
     {
         // If a state is larger than this, we will compress it
         // TODO PVS make this a cvar
@@ -67,28 +67,7 @@ namespace Robust.Shared.Network.Messages
             MsgSize = buffer.LengthBytes;
             var uncompressedLength = buffer.ReadVariableInt32();
             var compressedLength = buffer.ReadVariableInt32();
-            MemoryStream finalStream;
-
-            // State is compressed.
-            if (compressedLength > 0)
-            {
-                buffer.AssertAtLeastSize(compressedLength);
-                var stream = RobustMemoryManager.GetMemoryStream(compressedLength);
-                buffer.ReadAlignedMemory(stream, compressedLength);
-
-                using var decompressStream = new ZStdDecompressStream(stream);
-                finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
-                finalStream.SetLength(uncompressedLength);
-                decompressStream.CopyTo(finalStream, uncompressedLength);
-                finalStream.Position = 0;
-            }
-            // State is uncompressed.
-            else
-            {
-                buffer.AssertAtLeastSize(uncompressedLength);
-                finalStream = RobustMemoryManager.GetMemoryStream(uncompressedLength);
-                buffer.ReadAlignedMemory(finalStream, uncompressedLength);
-            }
+            var finalStream = ReadStateStream(buffer, uncompressedLength, compressedLength); // Starlight-edit
 
             try
             {

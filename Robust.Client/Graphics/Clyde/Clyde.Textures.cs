@@ -343,8 +343,10 @@ namespace Robust.Client.Graphics.Clyde
         {
             if (srcBox.Left < 0 ||
                 srcBox.Top < 0 ||
-                srcBox.Right > srcBox.Width ||
-                srcBox.Bottom > srcBox.Height)
+                // Starlight-start
+                srcBox.Right > img.Width ||
+                srcBox.Bottom > img.Height)
+                // Starlight-end
             {
                 throw new ArgumentOutOfRangeException(nameof(srcBox), "Source rectangle out of bounds.");
             }
@@ -530,7 +532,7 @@ namespace Robust.Client.Graphics.Clyde
             var dr = subH - 1;
             for (var r = 0; r < subH; r++, dr--)
             {
-                var si = r * w + srcBox.Left;
+                var si = (r + srcBox.Top) * w + srcBox.Left; // Starlight-edit
                 var di = dr * subW;
                 var srcRow = srcSpan[si..(si + subW)];
                 var dstRow = copyBuffer[di..(di + subW)];
@@ -664,6 +666,11 @@ namespace Robust.Client.Graphics.Clyde
                 {
                     throw new DataException("Texture not found");
                 }
+
+                ArgumentOutOfRangeException.ThrowIfNegative(x);
+                ArgumentOutOfRangeException.ThrowIfNegative(y);
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(x, loaded.Size.X);
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(y, loaded.Size.Y);
 
                 var curTexture2D = GL.GetInteger(GetPName.TextureBinding2D);
                 var bufSize = 4 * loaded.Size.X * loaded.Size.Y;
