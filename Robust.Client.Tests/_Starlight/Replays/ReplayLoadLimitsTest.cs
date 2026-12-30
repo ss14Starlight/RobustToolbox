@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Threading;
 using NUnit.Framework;
 using Robust.Client.Replays.Loading;
 using Robust.Shared.Replays;
@@ -104,7 +105,7 @@ internal sealed class ReplayFileLimitsTest
         var name = ReplayConstants.FileMetaFinal.ToRelativePath().ToString();
 
         using var reader = Reader(MakeZip(name, yaml, CompressionLevel.Optimal));
-        Assert.Throws<InvalidDataException>(() => new ReplayLoadManager().LoadYamlFinalMetadata(reader));
+        Assert.Throws<InvalidDataException>(() => ReplayLoadManager.LoadYamlFinalMetadata(reader));
     }
 
     [Test]
@@ -116,5 +117,100 @@ internal sealed class ReplayFileLimitsTest
         using var tooBig = new LimitedReadStream(new MemoryStream(new byte[101]), 100, "too big");
         var ex = Assert.Throws<InvalidDataException>(() => ReadAll(tooBig));
         Assert.That(ex!.Message, Is.EqualTo("too big"));
+    }
+}
+
+[TestFixture]
+[TestOf(typeof(ReplayDecodeBudget))]
+internal sealed class ReplayDecodeBudgetTest
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+    [Test]
+    public void SmallBlocksDoNotWait()
+    {
+        var budget = new ReplayDecodeBudget(100);
+        for (var i = 0; i < 8; i++)
+        {
+            budget.WaitTurn(i);
+            budget.Reserve(10);
+        }
+
+        Assert.That(budget.Reserved, Is.EqualTo(80));
+    }
+
+    [Test]
+    public void BlockLargerThanBudgetLoadsAlone()
+    {
+        var budget = new ReplayDecodeBudget(100);
+        budget.WaitTurn(0);
+        budget.Reserve(1000);
+        Assert.That(budget.Reserved, Is.EqualTo(1000));
+
+        var second = Task.Run(() =>
+        {
+            budget.WaitTurn(1);
+            budget.Reserve(10);
+        });
+
+        Assert.That(second.Wait(TimeSpan.FromMilliseconds(200)), Is.False, "Second block must wait for the budget.");
+
+        budget.Release(1000);
+        Assert.That(second.Wait(Timeout), Is.True);
+        Assert.That(budget.Reserved, Is.EqualTo(10));
+    }
+
+    [Test]
+    public void TurnsAreTakenInOrder()
+    {
+        var budget = new ReplayDecodeBudget(100);
+        var later = Task.Run(() =>
+        {
+            budget.WaitTurn(1);
+            budget.Reserve(60);
+        });
+
+        Assert.That(later.Wait(TimeSpan.FromMilliseconds(200)), Is.False, "Block 1 must wait for block 0.");
+
+        budget.WaitTurn(0);
+        budget.Reserve(60);
+
+        Assert.That(later.Wait(TimeSpan.FromMilliseconds(200)), Is.False);
+
+        budget.Release(60);
+        Assert.That(later.Wait(Timeout), Is.True);
+    }
+
+    [Test]
+    public void FailedBlockPassesTurnOn()
+    {
+        var budget = new ReplayDecodeBudget(100);
+        budget.WaitTurn(0);
+        budget.EndTurn();
+
+        Assert.That(Task.Run(() => budget.WaitTurn(1)).Wait(Timeout), Is.True);
+    }
+
+    [Test]
+    public void CancelWakesWaiters()
+    {
+        var budget = new ReplayDecodeBudget(100);
+        budget.WaitTurn(0);
+        budget.Reserve(100);
+
+        var waitingBudget = Task.Run(() =>
+        {
+            budget.WaitTurn(1);
+            budget.Reserve(10);
+        });
+        var waitingTurn = Task.Run(() => budget.WaitTurn(2));
+
+        Thread.Sleep(100);
+        budget.Cancel();
+
+        Assert.That(() => waitingBudget.Wait(Timeout), Throws.InstanceOf<AggregateException>()
+            .With.InnerException.InstanceOf<OperationCanceledException>());
+        Assert.That(() => waitingTurn.Wait(Timeout), Throws.InstanceOf<AggregateException>()
+            .With.InnerException.InstanceOf<OperationCanceledException>());
     }
 }

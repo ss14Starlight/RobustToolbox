@@ -20,21 +20,15 @@ namespace Robust.Client.Replays.Loading;
 // so that when jumping to tick 1001 the client only has to apply states for tick 1000 and 1001, instead of 0, 1, 2, ...
 public sealed partial class ReplayLoadManager
 {
+    #region Starlight
     // Scratch data used by UpdateEntityStates.
     // Avoids copying changes for every change to an entity between checkpoints, instead copies once per checkpoint on
     // first change. We can also use this to avoid building a dictionary of ComponentChange inside the inner loop.
-    private sealed class UpdateScratchData
+    private sealed class UpdateScratchData(EntityState oldEntState)
     {
-        public Dictionary<ushort, ComponentChange> Changes;
-        public EntityState lastChange;
-        public HashSet<ushort>? netComps;
-
-        public UpdateScratchData(EntityState oldEntState)
-        {
-            Changes = oldEntState.ComponentChanges.Value.ToDictionary(x => x.NetID);
-            lastChange = oldEntState;
-            netComps = oldEntState.NetComponents;
-        }
+        public Dictionary<ushort, ComponentChange> Changes = oldEntState.ComponentChanges.Value.ToDictionary(x => x.NetID);
+        public EntityState lastChange = oldEntState;
+        public HashSet<ushort>? netComps = oldEntState.NetComponents;
 
         public EntityState BakeChanges()
         {
@@ -45,12 +39,15 @@ public sealed partial class ReplayLoadManager
         }
     }
 
-    public async Task<(CheckpointState[], TimeSpan[])> GenerateCheckpointsAsync(
+    #endregion
+
+    private async Task<(CheckpointState[], TimeSpan[])> GenerateCheckpointsAsync(
         ReplayMessage? initMessages,
         HashSet<string> initialCvars,
-        List<GameState> states,
-        List<ReplayMessage> messages,
-        LoadReplayCallback callback)
+        IEnumerable<(GameState State, ReplayMessage Messages)> history,
+        HistoryStreamStats stats,
+        LoadReplayCallback callback,
+        ReplayCheckpointStore? store = null) // Starlight-edit
     {
         // Given a set of states [0 to X], [X to X+1], [X+1 to X+2]..., this method  will generate additional states
         // like [0 to x+60 ], [0 to x+120], etc. This will make scrubbing/jumping to a state much faster, but requires
@@ -83,7 +80,7 @@ public sealed partial class ReplayLoadManager
         var st = new Stopwatch();
         st.Start();
 
-        Dictionary<string, object> cvars = new();
+        Dictionary<string, object> cvars = [];
         foreach (var cvar in initialCvars)
         {
             // Starlight-start
@@ -95,8 +92,15 @@ public sealed partial class ReplayLoadManager
         }
 
         var timeBase = _timing.TimeBase;
-        var checkPoints = new List<CheckpointState>(1 + states.Count / _checkpointInterval);
-        var state0 = states[0];
+        var checkPoints = new List<CheckpointState>();
+
+        // The history arrives as a lazy block-by-block stream (see StreamHistory); it is consumed exactly
+        // once, strictly in tick order, so nothing behind the cursor stays reachable from here.
+        using var historyEnumerator = history.GetEnumerator();
+        if (!historyEnumerator.MoveNext())
+            throw new Exception("Replay contains no game states");
+
+        var (state0, messages0) = historyEnumerator.Current;
 
         // Get all initial prototypes
         var prototypes = new Dictionary<Type, HashSet<string>>();
@@ -111,13 +115,13 @@ public sealed partial class ReplayLoadManager
             }
         }
 
-        HashSet<ResPath> uploadedFiles = new();
+        HashSet<ResPath> uploadedFiles = [];
         var detached = new HashSet<NetEntity>();
         var detachQueue = new Dictionary<GameTick, List<NetEntity>>();
 
         if (initMessages != null)
             UpdateMessages(initMessages, uploadedFiles, prototypes, cvars, detachQueue, ref timeBase, true);
-        UpdateMessages(messages[0], uploadedFiles, prototypes, cvars, detachQueue, ref timeBase, true);
+        UpdateMessages(messages0, uploadedFiles, prototypes, cvars, detachQueue, ref timeBase, true);
 
         var entSpan = state0.EntityStates.Value;
         Dictionary<NetEntity, EntityState> entStates = new(entSpan.Count);
@@ -129,7 +133,7 @@ public sealed partial class ReplayLoadManager
 
         ProcessQueue(GameTick.MaxValue, detachQueue, detached, entStates);
 
-        await callback(0, states.Count, LoadingState.ProcessingFiles, true);
+        await callback(0, stats.TotalBlocks, LoadingState.ProcessingFiles, true);
         var playerSpan = state0.PlayerStates.Value;
         Dictionary<NetUserId, SessionState> playerStates = new(playerSpan.Count);
         foreach (var player in playerSpan)
@@ -143,7 +147,23 @@ public sealed partial class ReplayLoadManager
             entStates.Values.ToArray(),
             playerStates.Values.ToArray(),
             Array.Empty<NetEntity>());
-        checkPoints.Add(new CheckpointState(state0, timeBase, cvars, 0, detached));
+        // Starlight start
+        var changedSinceCheckpoint = new HashSet<NetEntity>();
+        var deletedSinceCheckpoint = new HashSet<NetEntity>();
+
+        var cvarSnapshot = cvars.ShallowClone();
+        var cvarsDirty = false;
+
+        if (store != null)
+        {
+            var index0 = store.Append(state0.ToSequence, entStates, changedSinceCheckpoint, deletedSinceCheckpoint, [.. state0.PlayerStates.Value]);
+            checkPoints.Add(new CheckpointState(store, index0, state0.ToSequence, timeBase, cvarSnapshot, 0, detached));
+        }
+        else
+        {
+            checkPoints.Add(new CheckpointState(state0, timeBase, cvars, 0, detached));
+        }
+        // Starlight end
 
         DebugTools.Assert(state0.EntityDeletions.Value.Count == 0);
         var empty = Array.Empty<NetEntity>();
@@ -155,8 +175,7 @@ public sealed partial class ReplayLoadManager
             return timeBase.Item1 + (tick.Value - timeBase.Item2.Value) * period;
         }
 
-        var serverTime = new TimeSpan[states.Count];
-        serverTime[0] = TimeSpan.Zero;
+        var serverTime = new List<TimeSpan> { TimeSpan.Zero };
         var initialTime = GetTime(state0.ToSequence);
 
         var ticksSinceLastCheckpoint = 0;
@@ -169,21 +188,38 @@ public sealed partial class ReplayLoadManager
         var stats_due_state = 0;
 
         var modifiedEntities = new Dictionary<NetEntity, UpdateScratchData>();
-        for (var i = 1; i < states.Count; i++)
+        var i = 0;
+        while (historyEnumerator.MoveNext())
         {
+            i++;
+            // Progress is reported in data-block units: the total tick count is unknown while streaming.
+            // BlocksRead is incremented once a block's last tick has been yielded, so +1 = the current block.
             if (i % 10 == 0)
-                await callback(i, states.Count, LoadingState.ProcessingFiles, false);
+                await callback(Math.Min(stats.BlocksRead + 1, stats.TotalBlocks), stats.TotalBlocks, LoadingState.ProcessingFiles, false);
 
             var lastState = curState;
-            curState = states[i];
+            (curState, var curMessages) = historyEnumerator.Current;
             DebugTools.Assert(curState.FromSequence <= lastState.ToSequence);
 
             UpdatePlayerStates(curState.PlayerStates.Span, playerStates);
-            UpdateEntityStates(curState.EntityStates.Span, entStates, modifiedEntities, ref spawnedTracker, ref stateTracker, detached);
-            UpdateMessages(messages[i], uploadedFiles, prototypes, cvars, detachQueue, ref timeBase);
+            UpdateEntityStates(curState.EntityStates.Span, entStates, modifiedEntities, ref spawnedTracker, ref stateTracker, detached, changedSinceCheckpoint, deletedSinceCheckpoint); // Starlight-edit
+            // Starlight-start
+            if (!cvarsDirty)
+            {
+                foreach (var msg in curMessages.Messages)
+                {
+                    if (msg is not CvarChangeMsg)
+                        continue;
+
+                    cvarsDirty = true;
+                    break;
+                }
+            }
+            // Starlight-end
+            UpdateMessages(curMessages, uploadedFiles, prototypes, cvars, detachQueue, ref timeBase);
             ProcessQueue(curState.ToSequence, detachQueue, detached, entStates);
-            UpdateDeletions(curState.EntityDeletions, entStates, detached, modifiedEntities);
-            serverTime[i] = GetTime(curState.ToSequence) - initialTime;
+            UpdateDeletions(curState.EntityDeletions, entStates, detached, modifiedEntities, changedSinceCheckpoint, deletedSinceCheckpoint); // Starlight-edit
+            serverTime.Add(GetTime(curState.ToSequence) - initialTime);
             ticksSinceLastCheckpoint++;
 
             // Don't create checkpoints too frequently no matter the circumstance
@@ -215,6 +251,24 @@ public sealed partial class ReplayLoadManager
             stateTracker = 0;
             ApplyModifiedEntities(entStates, modifiedEntities);
 
+            // Starlight-start
+            if (store != null)
+            {
+                if (cvarsDirty)
+                {
+                    cvarSnapshot = cvars.ShallowClone();
+                    cvarsDirty = false;
+                }
+
+                var players = playerStates.Values.ToArray();
+                var storeIndex = store.Append(curState.ToSequence, entStates, changedSinceCheckpoint, deletedSinceCheckpoint, players);
+                checkPoints.Add(new CheckpointState(store, storeIndex, curState.ToSequence, timeBase, cvarSnapshot, i, detached));
+                changedSinceCheckpoint.Clear();
+                deletedSinceCheckpoint.Clear();
+                continue;
+            }
+            // Starlight-end
+
             var newState = new GameState(GameTick.Zero,
                 curState.ToSequence,
                 default,
@@ -224,10 +278,17 @@ public sealed partial class ReplayLoadManager
             checkPoints.Add(new CheckpointState(newState, timeBase, cvars, i, detached));
         }
 
-        _sawmill.Info($"Finished generating {checkPoints.Count} checkpoints. Elapsed time: {st.Elapsed}. Checkpoint every {(float)states.Count / checkPoints.Count} ticks on average");
+        _sawmill.Info($"Finished generating {checkPoints.Count} checkpoints. Elapsed time: {st.Elapsed}. Checkpoint every {(float)serverTime.Count / checkPoints.Count} ticks on average");
         _sawmill.Info($"Checkpoint stats - Spawning: {stats_due_spawned} StateChanges: {stats_due_state} Ticks: {stats_due_ticks}. ");
-        await callback(states.Count, states.Count, LoadingState.ProcessingFiles, false);
-        return (checkPoints.ToArray(), serverTime);
+        // Starlight-start
+        if (store != null)
+        {
+            store.FinishWrites();
+            _sawmill.Info($"Checkpoints stored {(store.OnDisk ? "on disk" : "in memory")}, {store.KeyframeCount} keyframes, {store.BytesWritten / 1024.0 / 1024.0:N1} MB compressed.");
+        }
+        // Starlight-end
+        await callback(stats.TotalBlocks, stats.TotalBlocks, LoadingState.ProcessingFiles, false);
+        return ([.. checkPoints], serverTime.ToArray()); // Starlight-edit
     }
 
     private void ProcessQueue(
@@ -375,24 +436,36 @@ public sealed partial class ReplayLoadManager
         _locMan.ReloadLocalizations();
     }
 
-    private void UpdateDeletions(NetListAsArray<NetEntity> entityDeletions,
-        Dictionary<NetEntity, EntityState> entStates, HashSet<NetEntity> detached, Dictionary<NetEntity, UpdateScratchData> modifiedEntities)
+    private static void UpdateDeletions(NetListAsArray<NetEntity> entityDeletions, // Starlight-edit
+        Dictionary<NetEntity, EntityState> entStates, HashSet<NetEntity> detached, Dictionary<NetEntity, UpdateScratchData> modifiedEntities,
+        HashSet<NetEntity> changedSinceCheckpoint, HashSet<NetEntity> deletedSinceCheckpoint) // Starlight-edit
     {
         foreach (var ent in entityDeletions.Span)
         {
             entStates.Remove(ent);
             detached.Remove(ent);
             modifiedEntities.Remove(ent);
+
+            // Starlight-start
+            changedSinceCheckpoint.Remove(ent);
+            deletedSinceCheckpoint.Add(ent);
+            // Starlight-end
         }
     }
 
     private void UpdateEntityStates(ReadOnlySpan<EntityState> span, Dictionary<NetEntity, EntityState> entStates,
         Dictionary<NetEntity, UpdateScratchData> modified,
-        ref int spawnedTracker, ref int stateTracker, HashSet<NetEntity> detached)
+        ref int spawnedTracker, ref int stateTracker, HashSet<NetEntity> detached,
+        HashSet<NetEntity> changedSinceCheckpoint, HashSet<NetEntity> deletedSinceCheckpoint)
     {
         foreach (var entState in span)
         {
             detached.Remove(entState.NetEntity);
+
+            // Starlight
+            changedSinceCheckpoint.Add(entState.NetEntity);
+            deletedSinceCheckpoint.Remove(entState.NetEntity);
+
             if (!entStates.TryGetValue(entState.NetEntity, out var oldEntState))
             {
                 var modifiedState = AddImplicitData(entState);
@@ -409,8 +482,7 @@ public sealed partial class ReplayLoadManager
             }
 
             // Get scratch versions (with write access) for entities modified since last checkpoint
-            UpdateScratchData? scratch;
-            if (!modified.TryGetValue(entState.NetEntity, out scratch))
+            if (!modified.TryGetValue(entState.NetEntity, out UpdateScratchData? scratch))
             {
                 scratch = new UpdateScratchData(oldEntState);
                 modified[entState.NetEntity] = scratch;
@@ -434,7 +506,7 @@ public sealed partial class ReplayLoadManager
         }
     }
 
-    private void ApplyModifiedEntities(Dictionary<NetEntity, EntityState> entStates, Dictionary<NetEntity, UpdateScratchData> modifiedEntities)
+    private static void ApplyModifiedEntities(Dictionary<NetEntity, EntityState> entStates, Dictionary<NetEntity, UpdateScratchData> modifiedEntities) // Starlight-edit
     {
         foreach (var modified in modifiedEntities)
         {
@@ -444,7 +516,7 @@ public sealed partial class ReplayLoadManager
         modifiedEntities.Clear();
     }
 
-    private void UpdateScratch(
+    private static void UpdateScratch( // Starlight-edit
         EntityState newState,
         Dictionary<ushort, ComponentChange> oldState)
     {
@@ -464,7 +536,7 @@ public sealed partial class ReplayLoadManager
             {
                 // This is a new component
                 // I'm not 100% sure about this, but I think delta states should always be full states here?
-                DebugTools.Assert(newCompState.State is not IComponentDeltaState newDelta);
+                DebugTools.Assert(newCompState.State is not IComponentDeltaState);
                 oldState[newCompState.NetID] = newCompState;
                 continue;
             }
@@ -481,7 +553,7 @@ public sealed partial class ReplayLoadManager
         }
     }
 
-    private EntityState MergeStates(
+    private static EntityState MergeStates( // Starlight-edit
         EntityState newState,
         IReadOnlyCollection<ComponentChange> oldState,
         HashSet<ushort>? oldNetComps)
@@ -527,7 +599,7 @@ public sealed partial class ReplayLoadManager
         return new EntityState(newState.NetEntity, combined, newState.EntityLastModified, newState.NetComponents ?? oldNetComps);
     }
 
-    private void UpdatePlayerStates(ReadOnlySpan<SessionState> span, Dictionary<NetUserId, SessionState> playerStates)
+    private static void UpdatePlayerStates(ReadOnlySpan<SessionState> span, Dictionary<NetUserId, SessionState> playerStates) // Starlight-edit
     {
         foreach (var player in span)
         {
