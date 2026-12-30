@@ -164,7 +164,10 @@ namespace Robust.Server.GameObjects
             _playerManager.PlayerStatusChanged += OnPlayerStatusChanged;
 
             _configurationManager.OnValueChanged(CVars.NetLogLateMsg, b => _logLateMsgs = b, true);
-            InitializeNetEventMetrics(); // Starlight-edit
+            // Starlight-start
+            InitializeNetEventMetrics();
+            InitializeEventFilter();
+            // Starlight-end
         }
 
         /// <inheritdoc />
@@ -298,6 +301,13 @@ namespace Robust.Server.GameObjects
                         tick = sequenced.Tick;
                         systemMessage = ev;
                         break;
+                    // Starlight-start
+                    case SequencedPredictiveEvent { Event: null } refused:
+                        sequence = refused.Sequence;
+                        tick = refused.Tick;
+                        systemMessage = null!;
+                        break;
+                    // Starlight-end
                     default:
                         return;
                 }
@@ -385,10 +395,13 @@ namespace Robust.Server.GameObjects
                 {
                     case EntityMessageType.SystemMessage:
                         var msg = message.SystemMessage;
-                        CountIncomingNetEvent(msg); // Starlight-edit
-                        var sessionType = typeof(EntitySessionMessage<>).MakeGenericType(msg.GetType());
-                        var sessionMsg =
-                            Activator.CreateInstance(sessionType, new EntitySessionEventArgs(player), msg)!;
+                        // Starlight-start
+                        if (msg == null)
+                            return;
+
+                        CountIncomingNetEvent(msg.GetType());
+                        // Starlight-end
+                        var sessionMsg = CreateSessionMessage(new EntitySessionEventArgs(player), msg); // Starlight-edit
                         ReceivedSystemMessage?.Invoke(this, msg);
                         ReceivedSystemMessage?.Invoke(this, sessionMsg);
                         return;
@@ -407,11 +420,12 @@ namespace Robust.Server.GameObjects
             switch (args.NewStatus)
             {
                 case SessionStatus.Connected:
-                    _sequencedMessageStates.Add(args.Session, default);
+                    _sequencedMessageStates.TryAdd(args.Session, default); // Starlight-edit
                     break;
 
                 case SessionStatus.Disconnected:
                     _sequencedMessageStates.Remove(args.Session);
+                    _loggedRefusedEvents.Remove(args.Session.Channel); // Starlight-edit
                     break;
             }
         }

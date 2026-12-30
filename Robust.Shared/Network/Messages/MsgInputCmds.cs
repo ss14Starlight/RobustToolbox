@@ -70,7 +70,7 @@ public sealed class MsgInputCmds : NetMessage
         var state = new CompactState(PreviousSequence);
         for (var i = 0; i < count; i++)
         {
-            Commands.Add(ReadCommand(buffer, serializer, ref state));
+            Commands.Add(ReadCommand(buffer, serializer, MsgChannel, ref state)); // Starlight-edit
         }
     }
 
@@ -217,7 +217,7 @@ public sealed class MsgInputCmds : NetMessage
         }
     }
 
-    private static EntityEventArgs ReadCommand(NetIncomingMessage buffer, IRobustSerializer serializer, ref CompactState state)
+    private static EntityEventArgs ReadCommand(NetIncomingMessage buffer, IRobustSerializer serializer, INetChannel channel, ref CompactState state) // Starlight-edit
     {
         var flags = (CommandFlags) buffer.ReadByte();
         var (sequence, tick) = ReadSequenceAndTick(buffer, ref state);
@@ -228,8 +228,7 @@ public sealed class MsgInputCmds : NetMessage
             buffer.AssertAtLeastSize(length);
             using var stream = RobustMemoryManager.GetMemoryStream(length);
             buffer.ReadAlignedMemory(stream, length);
-            if (serializer.Deserialize(stream) is not EntityEventArgs ev)
-                throw new InvalidDataException("Predictive event wasn't an EntityEventArgs");
+            var ev = ClientEventReader.Read(stream, serializer, channel); // Starlight-edit
 
             return new SequencedPredictiveEvent
             {
@@ -247,8 +246,10 @@ public sealed class MsgInputCmds : NetMessage
             var entity = (flags & CommandFlags.SameCoordinatesEntity) != 0
                 ? state.Coordinates.NetEntity
                 : new NetEntity(buffer.ReadVariableInt32());
-            var x = buffer.ReadFloat();
-            var y = buffer.ReadFloat();
+            // Starlight-start
+            var x = buffer.ReadFloat(serializer);
+            var y = buffer.ReadFloat(serializer);
+            // Starlight-end
             state.Coordinates = new NetCoordinates(entity, x, y);
         }
 
@@ -262,8 +263,10 @@ public sealed class MsgInputCmds : NetMessage
             }
             else
             {
-                x = buffer.ReadFloat();
-                y = buffer.ReadFloat();
+                // Starlight-start
+                x = buffer.ReadFloat(serializer);
+                y = buffer.ReadFloat(serializer);
+                // Starlight-end
             }
 
             var window = (flags & CommandFlags.SameWindow) != 0

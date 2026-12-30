@@ -37,12 +37,14 @@ namespace Robust.Shared.Network
 
         private async void HandleHandshake(NetPeerData peer, NetConnection connection)
         {
+            using var loginDeadline = new HandshakeDeadline(_config.GetCVar(CVars.NetHandshakeLoginTimeout)); // Starlight-edit
+            NetUserData? registeredUser = null; // Starlight-edit
             try
             {
                 _logger.Verbose($"{connection.RemoteEndPoint}: Starting handshake with peer ");
 
                 _logger.Verbose($"{connection.RemoteEndPoint}: Awaiting MsgLoginStart");
-                var incPacket = await AwaitData(connection);
+                var incPacket = await AwaitLoginData(connection, loginDeadline, nameof(MsgLoginStart)); // Starlight-edit
 
                 var msgLogin = new MsgLoginStart();
                 msgLogin.ReadFromBuffer(incPacket, _serializer);
@@ -64,12 +66,15 @@ namespace Robust.Shared.Network
                 _logger.Verbose(
                     $"{connection.RemoteEndPoint}: Connection is specialized local? {isLocal} ");
 
+                // Starlight-start
+                var allowDiscord = AdditionalAuth is (AdditionalAuthModes.DiscordEnabled or AdditionalAuthModes.Any);
+                var allowSteam = AdditionalAuth is (AdditionalAuthModes.SteamEnabled or AdditionalAuthModes.Any);
+                var willAuthenticate = canAuth || (discord && allowDiscord) || (steam && allowSteam);
+                // Starlight-end
+
                 if (Auth == AuthMode.Required && !isLocal)
                 {
                     // Starlight-start
-                    var allowDiscord = AdditionalAuth is AdditionalAuthModes.DiscordEnabled or AdditionalAuthModes.Any;
-                    var allowSteam = AdditionalAuth is AdditionalAuthModes.SteamEnabled or AdditionalAuthModes.Any;
-                    var willAuthenticate = canAuth || (discord && allowDiscord) || (steam && allowSteam);
                     if (!willAuthenticate)
                     {
                         _authLogger.Warning(
@@ -85,8 +90,9 @@ namespace Robust.Shared.Network
                 NetUserData userData;
                 LoginType type;
                 var padSuccessMessage = true;
+                string? guestBaseName = null; // Starlight-edit
 
-                if ((canAuth || discord || steam) && Auth != AuthMode.Disabled) // Starlight-edit
+                if (willAuthenticate && Auth != AuthMode.Disabled) // Starlight-edit
                 {
                     _logger.Verbose(
                         $"{connection.RemoteEndPoint}: Initiating authentication");
@@ -97,8 +103,8 @@ namespace Robust.Shared.Network
                     // Starlight-start
                     // the client only uses a Starlight token when we ask for it (and prefers steam over discord),
                     // so the hasJoined lookup below must follow the same decision, not the raw client flags
-                    var wantSteam = steam && AdditionalAuth is AdditionalAuthModes.SteamEnabled or AdditionalAuthModes.Any;
-                    var wantDiscord = !wantSteam && discord && AdditionalAuth is AdditionalAuthModes.DiscordEnabled or AdditionalAuthModes.Any;
+                    var wantSteam = steam && allowSteam;
+                    var wantDiscord = !wantSteam && discord && allowDiscord;
                     // Starlight-end
                     var msgEncReq = new MsgEncryptionRequest
                     {
@@ -120,7 +126,7 @@ namespace Robust.Shared.Network
                     _logger.Verbose(
                         $"{connection.RemoteEndPoint}: Awaiting MsgEncryptionResponse");
 
-                    incPacket = await AwaitData(connection);
+                    incPacket = await AwaitLoginData(connection, loginDeadline, nameof(MsgEncryptionResponse)); // Starlight-edit
 
                     var msgEncResponse = new MsgEncryptionResponse();
                     msgEncResponse.ReadFromBuffer(incPacket, _serializer);
@@ -188,8 +194,23 @@ namespace Robust.Shared.Network
                         if (!string.IsNullOrWhiteSpace(serverUrl))
                             url += $"&serverUrl={Uri.EscapeDataString(serverUrl)}";
                     }
-                    _logger.Info($"Selected auth url: {url}");
-                    var joinedRespJson = await _http.Client.GetFromJsonAsync<HasJoinedResponse>(url);
+                    var authProvider = wantDiscord ? "discord" : wantSteam ? "steam" : "wizden";
+                    _logger.Verbose(
+                        $"{connection.RemoteEndPoint}: Auth provider: {authProvider}, " +
+                        $"user ID: {msgEncResponse.UserId}");
+
+                    HasJoinedResponse? joinedRespJson;
+                    try
+                    {
+                        joinedRespJson = await QueryHasJoined(url);
+                    }
+                    catch (AuthRequestTimeoutException)
+                    {
+                        _authLogger.Error("{0}: hasJoined request to {1} auth server timed out, user ID: {2}",
+                            connection.RemoteEndPoint, authProvider, msgEncResponse.UserId);
+                        connection.Disconnect(AuthTimeoutReason);
+                        return;
+                    }
                     // Starlight-end
 
                     if (joinedRespJson is not {IsValid: true})
@@ -257,14 +278,10 @@ namespace Robust.Shared.Network
                     var origName = Auth == AuthMode.Disabled
                         ? reqUserName
                         : (isLocal ? $"localhost@{reqUserName}" : $"guest@{reqUserName}");
-                    var name = origName;
-                    var iterations = 1;
-
-                    while (_assignedUsernames.ContainsKey(name))
-                    {
-                        // This is shit but I don't care.
-                        name = $"{origName}_{++iterations}";
-                    }
+                    // Starlight-start
+                    guestBaseName = origName;
+                    var name = MakeUniqueName(origName, _assignedUsernames.ContainsKey);
+                    // Starlight-end
 
                     _logger.Verbose(
                         $"{connection.RemoteEndPoint}: Assigned name: {name}");
@@ -338,7 +355,15 @@ namespace Robust.Shared.Network
                         _logger.Verbose(
                             $"{connection.RemoteEndPoint}: Awaiting for clean disconnect of previous client");
 
-                        await AwaitDisconnectAsync(existing);
+                        // Starlight-start
+                        if (!await AwaitExistingDisconnect(existing, userData.UserId))
+                        {
+                            _logger.Warning("{0}: previous connection of user {1} did not close in time, refusing new connection",
+                                connection.RemoteEndPoint, userData.UserId);
+                            connection.Disconnect("Your previous connection is still closing, please try again.");
+                            return;
+                        }
+                        // Starlight-end
 
                         _logger.Verbose(
                             $"{connection.RemoteEndPoint}: Previous client disconnected");
@@ -357,6 +382,13 @@ namespace Robust.Shared.Network
 
                     return;
                 }
+
+                // Starlight-start
+                if (!TryRegisterUser(connection, ref userData, guestBaseName))
+                    return;
+
+                registeredUser = userData;
+                // Starlight-end
 
                 _logger.Verbose($"{connection.RemoteEndPoint}: Sending MsgLoginSuccess");
 
@@ -380,14 +412,27 @@ namespace Robust.Shared.Network
                     connection.RemoteEndPoint, userData.UserName, userData.UserId);
 
                 // Handshake complete!
+                registeredUser = null; // Starlight-edit
                 HandleInitialHandshakeComplete(peer, connection, userData, encryption, type);
             }
             catch (ClientDisconnectedException)
             {
                 _logger.Info($"Peer {NetUtility.ToHexString(connection.RemoteUniqueIdentifier)} disconnected while handshake was in-progress.");
             }
+            // Starlight-start
+            catch (LoginDataTimeoutException e)
+            {
+                _logger.Info("{ConnectionEndpoint}: Login handshake timed out waiting for {Expected}, disconnecting",
+                    connection.RemoteEndPoint, e.Expected);
+                connection.Disconnect(HandshakeTimeoutReason);
+            }
+            // Starlight-end
             catch (Exception e)
             {
+                // Starlight-start
+                if (registeredUser != null)
+                    ReleaseUser(connection, registeredUser);
+                // Starlight-end
                 connection.Disconnect("Unknown server error occured during handshake.");
                 _logger.Error("Exception during handshake with peer {0}:\n{1}",
                     NetUtility.ToHexString(connection.RemoteUniqueIdentifier), e);
