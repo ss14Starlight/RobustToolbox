@@ -1731,7 +1731,7 @@ public abstract partial class SharedMapSystem
     /// <summary>
     /// Iterates the local tiles of the specified data.
     /// </summary>
-    public struct TilesEnumerator
+    public partial struct TilesEnumerator // Starlight-edit
     {
         private readonly SharedMapSystem _mapSystem;
 
@@ -1746,6 +1746,8 @@ public abstract partial class SharedMapSystem
 
         private int _x;
         private int _y;
+
+        private readonly Vector2i[]? _sparseChunks; // Starlight-edit
 
         public TilesEnumerator(
             SharedMapSystem mapSystem,
@@ -1762,6 +1764,11 @@ public abstract partial class SharedMapSystem
             _ignoreEmpty = ignoreEmpty;
             _predicate = predicate;
 
+            // Starlight-start
+            if (!ChunkRange.IsRepresentable(aabb.BottomLeft, aabb.TopRight))
+                return;
+            // Starlight-end
+
             // TODO: Should move the intersecting calls onto mapmanager system and then allow people to pass in xform / xformquery
             // that way we can avoid the GetComp here.
             var gridTileLb = new Vector2i((int)Math.Floor(aabb.Left), (int)Math.Floor(aabb.Bottom));
@@ -1773,6 +1780,7 @@ public abstract partial class SharedMapSystem
             _lowerY = gridTileLb.Y;
             _upperX = gridTileRt.X;
             _upperY = gridTileRt.Y;
+            _sparseChunks = GetSparseChunks(); // Starlight-edit
         }
 
         public bool MoveNext(out TileRef tile)
@@ -1819,6 +1827,12 @@ public abstract partial class SharedMapSystem
                         return true;
                     }
                 }
+                // Starlight-start
+                else if (_sparseChunks != null)
+                {
+                    SkipMissingChunks(gridTile);
+                }
+                // Starlight-end
             }
         }
     }

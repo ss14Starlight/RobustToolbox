@@ -241,6 +241,7 @@ public abstract partial class SharedTransformSystem
 
     private void OnCompInit(EntityUid uid, TransformComponent component, ComponentInit args)
     {
+        ResetNonFiniteTransform(uid, component); // Starlight-edit
         InitializeMapUid(uid, component);
 
         // Has to be done if _parent is set from ExposeData.
@@ -511,6 +512,20 @@ public abstract partial class SharedTransformSystem
         var (uid, xform, meta) = entity;
         // NOTE: This setter must be callable from before initialize.
 
+        // Starlight-start
+        if (!value.Position.IsFinite())
+        {
+            LogRejectedPosition(uid, value.Position);
+            return;
+        }
+
+        if (rotation != null && !rotation.Value.IsFinite())
+        {
+            LogRejectedRotation(uid, rotation.Value);
+            rotation = null;
+        }
+        // Starlight-end
+
         if (xform.ParentUid == value.EntityId
             && xform._localPosition.EqualsApprox(value.Position)
             && (rotation == null || MathHelper.CloseTo(rotation.Value.Theta, xform._localRotation.Theta)))
@@ -649,7 +664,13 @@ public abstract partial class SharedTransformSystem
             {
                 // preserve world rotation
                 if (rotation == null && oldParent != null && newParent != null && !xform.NoLocalRotation)
-                    xform._localRotation = NormalizeRotation(xform._localRotation + GetWorldRotation(oldParent) - GetWorldRotation(newParent));
+                // Starlight-start
+                {
+                    var preserved = NormalizeRotation(xform._localRotation + GetWorldRotation(oldParent) - GetWorldRotation(newParent));
+                    if (preserved.IsFinite())
+                        xform._localRotation = preserved;
+                }
+                // Starlight-end
 
                 DebugTools.Assert(!xform.NoLocalRotation || xform.LocalRotation == 0);
             }
@@ -907,7 +928,11 @@ public abstract partial class SharedTransformSystem
         }
 
         if (args.Next is TransformComponentState nextTransform
-            && nextTransform.ParentID == GetNetEntity(xform.ParentUid))
+            && nextTransform.ParentID == GetNetEntity(xform.ParentUid)
+            // Starlight-start
+            && nextTransform.LocalPosition.IsFinite()
+            && nextTransform.Rotation.IsFinite())
+            // Starlight-end
         {
             xform.NextPosition = nextTransform.LocalPosition;
             xform.NextRotation = nextTransform.Rotation;
@@ -1295,6 +1320,20 @@ public abstract partial class SharedTransformSystem
             DebugTools.Assert("Parent is invalid while attempting to set WorldPosition - did you try to move root node?");
             return;
         }
+
+        // Starlight-start
+        if (!pos.IsFinite())
+        {
+            LogRejectedPosition(uid, pos);
+            pos = xform._localPosition;
+        }
+
+        if (!rot.IsFinite())
+        {
+            LogRejectedRotation(uid, rot);
+            rot = xform._localRotation;
+        }
+        // Starlight-end
 
         if (xform._localPosition.EqualsApprox(pos) && xform.LocalRotation.EqualsApprox(rot))
             return;
