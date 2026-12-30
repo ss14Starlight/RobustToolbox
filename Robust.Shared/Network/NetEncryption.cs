@@ -7,7 +7,7 @@ using SpaceWizards.Sodium;
 
 namespace Robust.Shared.Network;
 
-internal sealed class NetEncryption
+internal sealed partial class NetEncryption // Starlight-edit
 {
     // Use a counter for nonces. The counter is 64-bit, I will be impressed if you ever manage to run it out.
     // 64-bit counter (incl over the wire) is fine, don't need the whole 192-bit.
@@ -24,6 +24,7 @@ internal sealed class NetEncryption
 
         _nonce = isServer ? 0ul : 1ul;
         _key = key;
+        _isServer = isServer; // Starlight-edit
     }
 
     public unsafe void Encrypt(NetOutgoingMessage message)

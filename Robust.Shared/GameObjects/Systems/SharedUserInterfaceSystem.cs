@@ -94,6 +94,11 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
     {
         // This is more or less the main BUI method that handles all messages.
 
+        // Starlight-start
+        if (msg.UiKey == null! || msg.Message == null!)
+            return;
+        // Starlight-end
+
         var uid = GetEntity(msg.Entity);
 
         if (!UIQuery.TryComp(uid, out var uiComp))

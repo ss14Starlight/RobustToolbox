@@ -339,6 +339,7 @@ namespace Robust.Server
                 _config.LoadCVarsFromAssembly(loadedModule);
             }
 
+            SetDefaultToolshedPermissionController(); // Starlight-edit
             _modLoader.BroadcastRunLevel(ModRunLevel.PreInit);
 
             // HAS to happen after content gets loaded.
