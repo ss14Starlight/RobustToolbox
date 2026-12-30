@@ -735,7 +735,7 @@ namespace Robust.Shared
         /// Note that this is for actively processing requests, not kept-alive/pooled connections.
         /// </summary>
         public static readonly CVarDef<int> StatusMaxConnections =
-            CVarDef.Create("status.max_connections", 5, CVar.SERVERONLY);
+            CVarDef.Create("status.max_connections", 32, CVar.SERVERONLY); // Starlight-edit
 
         /// <summary>
         /// UDP address that should be advertised and the launcher will use to connect to.
@@ -2092,6 +2092,14 @@ namespace Robust.Shared
         /// </summary>
         public static readonly CVarDef<int> ToolshedPrototypesAutocompleteLimit =
             CVarDef.Create("toolshed.prototype_autocomplete_limit", 256, CVar.SERVER | CVar.REPLICATED);
+
+        /// <summary>
+        ///     The max length (in characters) of a toolshed command or autocomplete request sent by a player.
+        ///     Longer input is rejected without being parsed. Does not apply to the server console or to commands
+        ///     invoked without a session. 0 or less disables the limit.
+        /// </summary>
+        public static readonly CVarDef<int> ToolshedMaxInputLength =
+            CVarDef.Create("toolshed.max_input_length", 4096, CVar.SERVER);
 
         /*
          * Localization

@@ -1,3 +1,4 @@
+using Robust.Shared.Configuration; // Starlight-edit
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -16,6 +17,7 @@ namespace Robust.Shared.ViewVariables;
 internal abstract partial class ViewVariablesManager : IViewVariablesManager, IPostInjectInit
 {
     [Dependency] private ISerializationManager _serMan = default!;
+    [Dependency] private IConfigurationManager _config = default!; // Starlight-edit
     [Dependency] private IEntityManager _entMan = default!;
     [Dependency] private IComponentFactory _compFact = default!;
     [Dependency] private IPrototypeManager _protoMan = default!;

@@ -241,9 +241,9 @@ namespace Robust.Shared.Network
                     request.Content = JsonContent.Create(joinReq);
                     request.Headers.Authorization = new AuthenticationHeaderValue("SS14Auth", authToken);
                 }
-                // Starlight-end
 
-                var joinResp = await _http.Client.SendAsync(request, cancel);
+                using var joinResp = await SendJoinRequest(connection, request, cancel);
+                // Starlight-end
 
                 joinResp.EnsureSuccessStatusCode();
 
@@ -262,7 +262,7 @@ namespace Robust.Shared.Network
                 response = await AwaitData(connection, cancel);
 
                 // Attempt to decrypt the message, only logging if we fail to decrypt and we actually have encryption.
-                if ((!encryption?.TryDecrypt(response)) ?? false)
+                if ((!encryption?.TryDecrypt(response, out _)) ?? false) // Starlight-edit
                 {
                     const string msg = "Failed to decrypt login success.";
                     connection.Disconnect(msg);
