@@ -22,7 +22,7 @@ namespace Robust.Shared.Serialization
 {
     internal partial class RobustMappedStringSerializer
     {
-        internal sealed class MappedStringDict
+        internal sealed partial class MappedStringDict // Starlight-edit
         {
             private readonly ISawmill _sawmill;
             public bool Locked { get; set; }
@@ -98,10 +98,13 @@ namespace Robust.Shared.Serialization
             private static string[] ReadStringPackage(Stream stream, out byte[] hash)
             {
                 var buf = ArrayPool<byte>.Shared.Rent(4096);
-                using var zs = new ZStdDecompressStream(stream, ownStream: false);
-                using var hasherStream = Blake2BHasherStream.CreateReader(zs, ReadOnlySpan<byte>.Empty, 32);
+                // Starlight-start
+                using var data = DecompressPackage(stream);
+                using var hasherStream = Blake2BHasherStream.CreateReader(data, ReadOnlySpan<byte>.Empty, 32);
+                // Starlight-end
 
                 Primitives.ReadPrimitive(hasherStream, out uint count);
+                ValidateStringCount(count, data.Length - data.Position); // Starlight-edit
                 var list = new string[count];
 
                 for (var i = 0; i < count; ++i)
