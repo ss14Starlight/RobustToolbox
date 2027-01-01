@@ -135,6 +135,7 @@ internal sealed partial class ReplayPlaybackManager : IReplayPlaybackManager
 
         var replay = Replay;
         _playing = false;
+        ScrubbingTarget = null; // Starlight-edit
         _timing.AnimationsPaused = false;
         Replay.CurrentIndex = -1;
         Replay = null;
