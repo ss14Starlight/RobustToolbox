@@ -74,6 +74,8 @@ namespace Robust.Shared.ContentPack
             Sawmill.Debug("{0} sandboxing", sandboxing ? "ENABLING" : "DISABLING");
         }
 
+        public bool SandboxingEnabled => _sandboxingEnabled;
+
         public Func<string, Stream?>? VerifierExtraLoadHandler { get; set; }
 
         public void AddEngineModuleDirectory(string dir)
