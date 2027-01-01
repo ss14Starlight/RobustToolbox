@@ -38,6 +38,27 @@ internal sealed partial class ReplayPlaybackManager
 
         BeforeSetTick?.Invoke();
 
+        // Starlight-start
+        try
+        {
+            SeekTo(value);
+        }
+        catch (Exception e)
+        {
+            RecoverFromFailedSeek(value, e);
+        }
+        finally
+        {
+            AfterSetTick?.Invoke();
+        }
+    }
+
+    private void SeekTo(int value)
+    {
+        if (Replay == null)
+            return;
+
+        // Starlight-end
         // Begin timing replay processing so we can abort when we run out of time (_replayMaxScrubTime)
         var st = RStopwatch.StartNew();
 
@@ -102,8 +123,6 @@ internal sealed partial class ReplayPlaybackManager
         {
             ScrubbingTarget = null;
         }
-
-        AfterSetTick?.Invoke();
     }
 
     public int GetIndex(TimeSpan time)
