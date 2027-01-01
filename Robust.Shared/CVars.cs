@@ -1997,7 +1997,7 @@ namespace Robust.Shared
         /// We will spend this time when scrubbing the timeline per game tick. This limits CPU usage / locking up and
         /// improves responsiveness
         /// </summary>
-        public static readonly CVarDef<int> ReplayMaxScrubTime = CVarDef.Create("replay.max_scrub_time", 10);
+        public static readonly CVarDef<int> ReplayMaxScrubTime = CVarDef.Create("replay.max_scrub_time", 50); // Starlight-edit: 10 -> 50
 
         /// <summary>
         /// Determines the threshold before visual events (muzzle flashes, chat pop-ups, etc) are suppressed when
