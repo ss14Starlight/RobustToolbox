@@ -146,7 +146,12 @@ namespace Robust.Server.GameObjects
         private readonly Dictionary<ICommonSession, uint> _lastProcessedSequencesCmd =
             new();
 
+        // Amount of messages currently in _queue per client, so one client can't make us hold on to unlimited messages.
+        private readonly Dictionary<INetChannel, int> _queuedMsgCounts = new();
+
         private bool _logLateMsgs;
+        private int _maxTickLead;
+        private int _maxQueuedPerClient;
 
         /// <inheritdoc />
         public void SetupNetworking()
@@ -160,6 +165,8 @@ namespace Robust.Server.GameObjects
             InitializeNetEventMetrics();
             InitializeEventFilter();
             // Starlight-end
+            _configurationManager.OnValueChanged(CVars.NetEntityMsgMaxTickLead, i => _maxTickLead = i, true);
+            _configurationManager.OnValueChanged(CVars.NetEntityMsgMaxQueuedPerClient, i => _maxQueuedPerClient = i, true);
         }
 
         /// <inheritdoc />
@@ -171,11 +178,9 @@ namespace Robust.Server.GameObjects
             {
                 while (_queue.Count != 0 && _queue.Peek().SourceTick <= _gameTiming.CurTick)
                 {
-                    // Starlight-start
-                    var message = _queue.Take();
-                    DequeuedEntityNetworkMessage(message);
-                    DispatchEntityNetworkMessage(message);
-                    // Starlight-end
+                    var msg = _queue.Take();
+                    DecrementQueuedCount(msg.MsgChannel);
+                    DispatchEntityNetworkMessage(msg);
                 }
             }
 
@@ -244,43 +249,75 @@ namespace Robust.Server.GameObjects
                 }
             }
 
-            // Starlight-start: SourceTick is client controlled, a far future tick kept the message queued forever
-            var maxTick = _gameTiming.CurTick + (uint) (_gameTiming.TickRate * MaxEntityMessageFutureSeconds);
-            if (message.SourceTick > maxTick)
-                message.SourceTick = maxTick;
+            message.SourceTick = ClampSourceTick(message.SourceTick);
 
-            var queued = _queuedEntityMessages.GetValueOrDefault(message.MsgChannel) + 1;
-            if (queued > MaxQueuedEntityMessagesPerChannel)
-            {
-                _netEntSawmill.Warning($"Too many queued MsgEntity from {message.MsgChannel.UserName}, disconnecting");
-                message.MsgChannel.Disconnect("Too many queued entity messages");
-                return;
-            }
-
-            _queuedEntityMessages[message.MsgChannel] = queued;
-            // Starlight-end
-
-            _queue.Add(message);
+            TryEnqueueMessage(message);
         }
 
-        // Starlight-start
-        private const float MaxEntityMessageFutureSeconds = 2f;
-        private const int MaxQueuedEntityMessagesPerChannel = 1024;
+        /// <summary>
+        /// Clamps client message ticks so they cannot stay queued indefinitely when the server stalls.
+        /// </summary>
+        private GameTick ClampSourceTick(GameTick tick)
+        {
+            var max = new GameTick(_gameTiming.CurTick.Value + (uint) Math.Max(_maxTickLead, 0));
+            return tick > max ? max : tick;
+        }
 
-        private readonly Dictionary<INetChannel, int> _queuedEntityMessages = new();
-
-        private void DequeuedEntityNetworkMessage(MsgEntity message)
+        /// <summary>
+        /// Adds a message to the queue, disconnecting the client if it has too many messages queued.
+        /// </summary>
+        /// <returns>False if the message was not queued.</returns>
+        private bool TryEnqueueMessage(MsgEntity message)
         {
             var channel = message.MsgChannel;
-            if (!_queuedEntityMessages.TryGetValue(channel, out var queued))
+            if (!channel.IsConnected)
+                return false;
+
+            var count = _queuedMsgCounts.GetValueOrDefault(channel);
+            if (count >= _maxQueuedPerClient)
+            {
+                _netEntSawmill.Warning(
+                    $"Too many queued MsgEntity! Queued: {count}, max: {_maxQueuedPerClient}, player: {channel.UserName}, endpoint: {channel.RemoteEndPoint}, msg: {message.SystemMessage}");
+                channel.Disconnect("Too many queued entity messages");
+                return false;
+            }
+
+            _queuedMsgCounts[channel] = count + 1;
+
+            _queue.Add(message);
+            return true;
+        }
+
+        private void DecrementQueuedCount(INetChannel channel)
+        {
+            if (!_queuedMsgCounts.TryGetValue(channel, out var count))
                 return;
 
-            if (queued <= 1 || !channel.IsConnected)
-                _queuedEntityMessages.Remove(channel);
+            if (count <= 1)
+                _queuedMsgCounts.Remove(channel);
             else
-                _queuedEntityMessages[channel] = queued - 1;
+                _queuedMsgCounts[channel] = count - 1;
         }
-        // Starlight-end
+
+        private void PurgeQueuedMessages(INetChannel channel)
+        {
+            if (!_queuedMsgCounts.Remove(channel))
+                return;
+
+            // PriorityQueue has no efficient removal, so rebuild it without the messages of this client.
+            var keep = new List<MsgEntity>(_queue.Count);
+            foreach (var entry in _queue)
+            {
+                if (entry.MsgChannel != channel)
+                    keep.Add(entry);
+            }
+
+            _queue.Clear();
+            foreach (var entry in keep)
+            {
+                _queue.Add(entry);
+            }
+        }
 
         private void DispatchEntityNetworkMessage(MsgEntity message)
         {
@@ -339,6 +376,7 @@ namespace Robust.Server.GameObjects
                 case SessionStatus.Disconnected:
                     _lastProcessedSequencesCmd.Remove(args.Session);
                     _loggedRefusedEvents.Remove(args.Session.Channel); // Starlight-edit
+                    PurgeQueuedMessages(args.Session.Channel);
                     break;
             }
         }
