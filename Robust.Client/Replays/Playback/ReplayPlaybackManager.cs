@@ -133,6 +133,7 @@ internal sealed partial class ReplayPlaybackManager : IReplayPlaybackManager
 
         var replay = Replay;
         _playing = false;
+        ScrubbingTarget = null; // Starlight-edit
         Replay.CurrentIndex = -1;
         Replay = null;
         _controller.TickUpdateOverride -= TickUpdateOverride;
