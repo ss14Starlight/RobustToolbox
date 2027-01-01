@@ -73,7 +73,6 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
     // Range checks per BUI key type this tick, and reused counter children. Per state type monitors live in _stateMonitors.
     private readonly Dictionary<Type, long> _rangeCheckCounts = new();
     private readonly Dictionary<Type, Counter.Child> _rangeCheckMonitors = new();
-    private readonly Dictionary<(EntityUid Ui, Enum Key, EntityUid Actor), TimeSpan> _nextServerRangeChecks = new(); // Starlight-edit
 
     private readonly Stopwatch _stopwatch = new();
 
@@ -274,9 +273,6 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
 
     private void CloseUiInternal(Entity<UserInterfaceComponent?> ent, Enum key, EntityUid actor)
     {
-
-        _nextServerRangeChecks.Remove((ent.Owner, key, actor)); // Starlight-edit
-
         if (!UIQuery.Resolve(ent.Owner, ref ent.Comp, false))
             return;
 
@@ -1269,8 +1265,6 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
         // Starlight-start
         if (MetricsEnabled)
             _stopwatch.Restart();
-
-        var currentTime = _netManager.IsServer ? _timing.CurTime : default;
         // Starlight-end
 
         var query = AllEntityQuery<ActiveUserInterfaceComponent, UserInterfaceComponent>();
@@ -1298,17 +1292,6 @@ public abstract partial class SharedUserInterfaceSystem : EntitySystem
                         continue; // Client might not have received the entity. Server should log errors.
 
                     // Starlight-start
-                    if (_netManager.IsServer && data.ServerRangeCheckIntervalSeconds > 0f)
-                    {
-                        var rangeCheckKey = (uid, key, actor);
-                        if (_nextServerRangeChecks.TryGetValue(rangeCheckKey, out var nextCheck) &&
-                            currentTime < nextCheck)
-                            continue;
-
-                        _nextServerRangeChecks[rangeCheckKey] =
-                            currentTime + TimeSpan.FromSeconds(data.ServerRangeCheckIntervalSeconds);
-                    }
-
                     if (MetricsEnabled)
                         CollectionsMarshal.GetValueRefOrAddDefault(_rangeCheckCounts, key.GetType(), out _)++;
                     // Starlight-end
