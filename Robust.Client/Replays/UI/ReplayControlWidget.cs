@@ -69,7 +69,7 @@ public sealed partial class ReplayControlWidget : UIWidget // AKA Tardis - The f
         TickSlider.MinValue = 0;
         TickSlider.MaxValue = (float)replay.ReplayTime[^1].TotalSeconds;
 
-        _playback.ScrubbingTarget = null;
+        // Starlight-edit: Removed _playback.ScrubbingTarget = null; here
         var index = replay.CurrentIndex;
         if (!TickSlider.Grabbed)
         {
